@@ -32,7 +32,7 @@ button:disabled{opacity:.6}
 </form>
 <script>
 (() => {
-  const C = {"salt":"qzGSsgKSPBGRSrVK2dcgVQ==","iterations":600000,"check":"HbnQoxQj7m7mY/kcU9uHg/W+rY63nrjZZQdgx5WL"}, $ = id => document.getElementById(id), STORE = 'family-tree-key';
+  const C = {"salt":"P/MLsqn48F6Mb08b5hdiqQ==","iterations":600000,"check":"BbiKIU15+ss4IYDshEfEM4W8CYxEb7xigH+UPUDh"}, $ = id => document.getElementById(id), STORE = 'family-tree-key';
   const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), to64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
   const realFetch = window.fetch.bind(window);
   const load = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
