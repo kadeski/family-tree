@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Family tree</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ec,#171614);--panel:light-dark(#fffdf9,#211f1c);--ink:light-dark(#1c1a17,#ede9e2);--mute:light-dark(#6d675e,#a59f95);--border:light-dark(#d6d1c6,#3b3833);--bad:light-dark(#b42318,#f0a59c)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+form{width:min(400px,100%);display:grid;gap:14px;background:var(--panel);border:1px solid var(--border);border-radius:24px;padding:28px}
+h1{font:400 32px/1.1 "Iowan Old Style",Georgia,serif;margin:0}
+label{display:grid;gap:6px;color:var(--mute);font-size:14px}
+input[type=password],input[type=text]{width:100%;min-height:48px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;font-size:17px}
+.ck{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px}
+.ck input{width:20px;height:20px;margin:0}
+button{min-height:48px;border:0;border-radius:24px;background:var(--ink);color:var(--bg);font:inherit;font-weight:500;cursor:pointer}
+button:disabled{opacity:.6}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#msg{margin:0;min-height:1.5em;color:var(--bad);font-size:15px}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>Family tree</h1>
+  <label>Password<input id="pw" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus></label>
+  <label class="ck"><input id="show" type="checkbox">Show password</label>
+  <label class="ck"><input id="keep" type="checkbox">Remember on this device</label>
+  <button id="go">Open</button>
+  <p id="msg" role="alert"></p>
+</form>
+<script>
+(() => {
+  const C = {"salt":"qzGSsgKSPBGRSrVK2dcgVQ==","iterations":600000,"check":"HbnQoxQj7m7mY/kcU9uHg/W+rY63nrjZZQdgx5WL"}, $ = id => document.getElementById(id), STORE = 'family-tree-key';
+  const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), to64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+  const realFetch = window.fetch.bind(window);
+  const load = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  async function derive(pw) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.trim().toLowerCase().replace(/[\s-]+/g, ' ')), 'PBKDF2', false, ['deriveBits']);
+    return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(C.salt), iterations: C.iterations }, base, 256);
+  }
+  // Each file is a 12-byte IV followed by AES-256-GCM output, tied to its own name.
+  const open = (key, name, buf) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12), additionalData: new TextEncoder().encode(name) }, key, buf.slice(12));
+  async function get(key, name) {
+    const r = await realFetch('enc/' + name + '.bin'); if (!r.ok) throw new Error('network');
+    return open(key, name, await r.arrayBuffer());
+  }
+  async function start(key) {
+    const site = JSON.parse(new TextDecoder().decode(await get(key, 'site')));
+    window.fetch = (u, o) => u === 'data.json' ? Promise.resolve(new Response(site.data)) : realFetch(u, o);
+    // Pictures arrive as placeholders ending in #<id>; swap in the decrypted file when one is near the screen.
+    const urls = new Map();
+    const show = async img => {
+      const id = (img.getAttribute('src') || '').match(/^data:.*#([0-9a-f]{32})$/)?.[1]; if (!id) return;
+      if (!urls.has(id)) urls.set(id, get(key, id).then(b => URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }))));
+      try { const u = await urls.get(id); if (img.getAttribute('src')?.endsWith('#' + id)) img.src = u; } catch { urls.delete(id); }
+    };
+    const near = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { near.unobserve(e.target); show(e.target); } }, { rootMargin: '400px' });
+    const watch = n => { if (n.nodeType !== 1) return; if (n.tagName === 'IMG') near.observe(n); n.querySelectorAll('img').forEach(i => near.observe(i)); };
+    new MutationObserver(ms => { for (const m of ms) m.addedNodes.forEach(watch); }).observe(document.documentElement, { childList: true, subtree: true });
+
+    const page = new DOMParser().parseFromString(site.html, 'text/html'), scripts = [...page.querySelectorAll('script')];
+    scripts.forEach(s => s.remove());
+    document.head.replaceChildren(...[...page.head.childNodes].map(n => document.adoptNode(n)));
+    document.body.replaceWith(document.adoptNode(page.body));
+    for (const s of scripts) await new Promise((ok, bad) => {
+      const src = s.getAttribute('src'), n = document.createElement('script');
+      if (site.scripts[src] != null) { n.textContent = site.scripts[src]; document.body.append(n); ok(); }
+      else { n.src = src; n.onload = ok; n.onerror = () => bad(new Error('network')); document.body.append(n); }
+    });
+  }
+  const stored = () => { try { return localStorage.getItem(STORE); } catch { return null; } };
+  const forget = () => { try { localStorage.removeItem(STORE); } catch {} };
+  async function unlock(raw) {
+    const key = await load(raw);
+    try { await open(key, 'check', un64(C.check).buffer); } catch { return false; }
+    await start(key); return true;
+  }
+  const failed = 'The tree didn’t load. Check your connection, then reload the page.';
+  $('show').onchange = e => { $('pw').type = e.target.checked ? 'text' : 'password'; };
+  $('f').onsubmit = async e => {
+    e.preventDefault(); const go = $('go'), msg = $('msg'), keep = $('keep').checked;
+    go.disabled = true; go.textContent = 'Opening…'; msg.textContent = '';
+    try {
+      const raw = await derive($('pw').value);
+      if (await unlock(raw)) { if (keep) try { localStorage.setItem(STORE, to64(raw)); } catch {} return; }
+      msg.textContent = 'That password isn’t right.'; $('pw').select();
+    } catch { msg.textContent = failed; }
+    go.disabled = false; go.textContent = 'Open';
+  };
+  const k = stored();
+  if (k) { $('go').disabled = true; $('go').textContent = 'Opening…'; unlock(un64(k)).then(ok => { if (!ok) { forget(); $('go').disabled = false; $('go').textContent = 'Open'; } }).catch(() => { $('msg').textContent = failed; $('go').disabled = false; $('go').textContent = 'Open'; }); }
+})();
+</script>
+</body>
+</html>
